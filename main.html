@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <title>Лабораторна №3 - Комплексний Моніторинг</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px; background: #f4f7f6; }
+        #map { height: 650px; width: 100%; border-radius: 8px; margin-top: 15px; border: 2px solid #ccc; box-shadow: 0 4px 8px rgba(0,0,0,0.1);}
+        .control-panel { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        input[type="file"] { padding: 10px; background: #e9ecef; border-radius: 4px; cursor: pointer; border: 1px solid #ccc; font-weight: bold; }
+        
+        .custom-marker { border-radius: 50%; width: 24px; height: 24px; border: 3px solid white; box-shadow: 0 0 6px rgba(0,0,0,0.6); }
+        .bg-green { background-color: #2ecc71; }
+        .bg-orange { background-color: #f39c12; }
+        .bg-red { background-color: #e74c3c; }
+        
+       
+        .chart-container { width: 300px; height: 180px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <div class="control-panel">
+        <h2 style="margin-top: 0;">Інформаційно-аналітична система моніторингу (Лабораторна №3)</h2>
+        <p>1. Завантажте згенерований файл <b>monitoring_data.csv</b> (історія вимірювань за 12 місяців).<br>
+           2. Система автоматично агрегує дані, визначить рівень небезпеки та побудує гістограми.</p>
+        <input type="file" id="csvFileInput" accept=".csv" />
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+    
+        const map = L.map('map').setView([50.4501, 30.5234], 11);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        
+        const markersLayer = L.layerGroup().addTo(map);
+
+        // Фіксовані координати для 10 об'єктів (щоб не тягнути їх з масиву кожного місяця)
+        const coordinates = {
+            "1": [50.4350, 30.5109], "2": [50.4541, 30.5079], "3": [50.4466, 30.5136],
+            "4": [50.4908, 30.5052], "5": [50.4215, 30.5480], "6": [50.3840, 30.5630],
+            "7": [50.5122, 30.4850], "8": [50.4320, 30.5450], "9": [50.4570, 30.3630],
+            "10": [50.3780, 30.5010]
+        };
+
+        // Обробник завантаження файлу
+        document.getElementById('csvFileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                processData(event.target.result);
+            };
+            reader.readAsText(file);
+        });
+
+       
+        function processData(csvText) {
+            markersLayer.clearLayers(); // Чистимо карту
+            const lines = csvText.split('\n');
+            const aggregatedData = {};
+
+            
+            for(let i = 1; i < lines.length; i++) {
+                if(!lines[i].trim()) continue;
+                
+                const [month, id, name, type, valStr, limitStr] = lines[i].split(',');
+                const val = parseFloat(valStr);
+                const limit = parseFloat(limitStr);
+
+                if (!aggregatedData[id]) {
+                    aggregatedData[id] = { name, type, limit, values: [] };
+                }
+                aggregatedData[id].values.push(val);
+            }
+
+            
+            for (const id in aggregatedData) {
+                const obj = aggregatedData[id];
+                const coords = coordinates[id];
+                if (!coords) continue;
+
+                let overallStatus = "";
+                let markerColorClass = "";
+                let mathInfo = "";
+
+                
+                if (obj.type === "air") {
+                    const avgVal = obj.values.reduce((a, b) => a + b, 0) / obj.values.length;
+                    const q_tilde = avgVal / obj.limit;
+                    mathInfo = `Індекс забр. (q): ${q_tilde.toFixed(2)}`;
+                    
+                    if (q_tilde >= 1.5) { overallStatus = "Високе забруднення"; markerColorClass = "bg-red"; }
+                    else if (q_tilde >= 1.0) { overallStatus = "Підвищене"; markerColorClass = "bg-orange"; }
+                    else { overallStatus = "Норма"; markerColorClass = "bg-green"; }
+                } 
+                else if (obj.type === "energy") {
+                    const maxVal = Math.max(...obj.values);
+                    const minVal = Math.min(...obj.values);
+                    const irregularity = maxVal / minVal;
+                    mathInfo = `Коеф. нерівномірності: ${irregularity.toFixed(2)}`;
+
+                    if (irregularity > 1.8) { overallStatus = "Критична нерівномірність"; markerColorClass = "bg-red"; }
+                    else if (irregularity > 1.3) { overallStatus = "Задовільно"; markerColorClass = "bg-orange"; }
+                    else { overallStatus = "Ефективно"; markerColorClass = "bg-green"; }
+                }
+                else {
+                    const maxRecorded = Math.max(...obj.values);
+                    const ratio = maxRecorded / obj.limit;
+                    mathInfo = `Макс. до ГДК: ${ratio.toFixed(2)}`;
+
+                    if (ratio > 1.5) { overallStatus = "Критичне перевищення"; markerColorClass = "bg-red"; }
+                    else if (ratio > 1.0) { overallStatus = "Небезпечно"; markerColorClass = "bg-orange"; }
+                    else { overallStatus = "Безпечно"; markerColorClass = "bg-green"; }
+                }
+
+                
+                const barColors = obj.values.map(val => {
+                    let ratio = val / obj.limit;
+                    if (obj.type !== "energy") {
+                        if (ratio <= 1.0) return '#2ecc71'; // Норма
+                        if (ratio <= 1.5) return '#f39c12'; // Погано
+                        return '#e74c3c';                   // Дуже погано
+                    } else {
+                        
+                        if (ratio <= 1.0) return '#2ecc71'; 
+                        if (ratio <= 1.2) return '#f39c12'; 
+                        return '#e74c3c';                   
+                    }
+                });
+
+                
+                const chartId = 'chart-' + id;
+                const customIcon = L.divIcon({ className: `custom-marker ${markerColorClass}`, iconSize: [24, 24] });
+
+                const popupHTML = `
+                    <div style="font-family: Arial; min-width: 320px;">
+                        <h3 style="margin: 0 0 5px 0; font-size: 16px; border-bottom: 1px solid #ccc; padding-bottom: 5px;">${obj.name}</h3>
+                        <p style="font-size: 13px; margin: 5px 0; color: #444;">
+                            <b>Норма/Ліміт:</b> ${obj.limit} <br>
+                            <b>Оцінка:</b> ${mathInfo} <br>
+                            <b>Загальний статус:</b> <span style="font-weight: bold;" class="${markerColorClass}">${overallStatus}</span>
+                        </p>
+                        <div class="chart-container">
+                            <canvas id="${chartId}"></canvas>
+                        </div>
+                    </div>
+                `;
+
+                const marker = L.marker(coords, {icon: customIcon})
+                    .bindPopup(popupHTML)
+                    .addTo(markersLayer);
+
+              
+                marker.on('popupopen', function() {
+                    const ctx = document.getElementById(chartId).getContext('2d');
+                    
+                    new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: ['Січ', 'Лют', 'Бер', 'Кві', 'Тра', 'Чер', 'Лип', 'Сер', 'Вер', 'Жов', 'Лис', 'Гру'],
+                            datasets: [{
+                                label: 'Фактичне значення',
+                                data: obj.values,
+                                backgroundColor: barColors,
+                                borderRadius: 3
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { 
+                                legend: { display: false },
+                                tooltip: {
+                                    callbacks: {
+                                        label: function(context) {
+                                            return 'Значення: ' + context.parsed.y;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: { 
+                                y: { beginAtZero: true } 
+                            }
+                        }
+                    });
+                });
+            }
+        }
+    </script>
+</body>
+</html>
